@@ -1,335 +1,901 @@
 
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   LayoutDashboard,
-  CalendarDays,
   BriefcaseBusiness,
-  Wallet,
-  Star,
-  Settings,
-  Bell,
-  MapPin,
+  Clock,
   CheckCircle2,
   XCircle,
-  Clock,
-  ArrowUpRight,
+  MapPin,
+  CalendarDays,
+  User,
+  Phone,
+  LogOut,
+  RefreshCw,
+  Play,
+  CheckCheck,
   Menu,
   X,
+  Ban,
+  Bell,
+  BellRing,
 } from "lucide-react";
 
-const initialBookings = [
-  {
-    id: 1,
-    customer: "Rahul Sharma",
-    service: "Electrical Repair",
-    location: "Gomti Nagar, Lucknow",
-    date: "20 Dec 2026",
-    time: "10:30 AM",
-    price: "₹500",
-    status: "Pending",
-  },
-  {
-    id: 2,
-    customer: "Priya Verma",
-    service: "Fan Installation",
-    location: "Aliganj, Lucknow",
-    date: "20 Dec 2026",
-    time: "12:00 PM",
-    price: "₹350",
-    status: "Pending",
-  },
-  {
-    id: 3,
-    customer: "Amit Singh",
-    service: "Switch Repair",
-    location: "Indira Nagar, Lucknow",
-    date: "19 Dec 2026",
-    time: "03:00 PM",
-    price: "₹250",
-    status: "Accepted",
-  },
-];
+const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
-export default function ProviderDashboard() {
-  const [bookings, setBookings] = useState(initialBookings);
-  const [menuOpen, setMenuOpen] = useState(false);
+type Booking = {
+  id: string;
+  customerName: string;
+  customerPhone?: string;
+  service: string;
+  date: string;
+  time: string;
+  address: string;
+  notes?: string;
+  status:
+    | "pending"
+    | "accepted"
+    | "in_progress"
+    | "completed"
+    | "cancelled";
+  providerId?: string;
+  providerName?: string;
+  createdAt: string;
+  cancelledAt?: string;
+};
 
-  function updateBooking(id: number, status: string) {
-    setBookings((current) =>
-      current.map((booking) =>
-        booking.id === id ? { ...booking, status } : booking
-      )
-    );
-  }
+type ProviderProfile = {
+  id: string;
+  name: string;
+  category: string;
+  city: string;
+  area: string;
+};
 
-  const pending = bookings.filter(
-    (booking) => booking.status === "Pending"
+type Notification = {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  bookingId?: string | null;
+  isRead: boolean;
+  createdAt: string;
+};
+
+export default function ProviderDashboardPage() {
+  const [provider, setProvider] = useState<ProviderProfile | null>(null);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationLoading, setNotificationLoading] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
+  const [markingNotifications, setMarkingNotifications] = useState(false);
+
+  const loadBookings = useCallback(async () => {
+    if (!API_URL) {
+      setError("NEXT_PUBLIC_API_URL is missing.");
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setError("");
+
+      const response = await fetch(`${API_URL}/api/provider/bookings`, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+      });
+
+      const data = await response.json();
+
+      if (response.status === 401) {
+        window.location.href = "/provider/login";
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to load bookings.");
+      }
+
+      setProvider(data.provider || null);
+      setBookings(Array.isArray(data.bookings) ? data.bookings : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    if (!API_URL) return;
+
+    try {
+      setNotificationError("");
+
+      const response = await fetch(`${API_URL}/api/notifications`, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+      });
+
+      if (response.status === 401) {
+        window.location.href = "/provider/login";
+        return;
+      }
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to load notifications.");
+      }
+
+      const items = Array.isArray(data.notifications)
+        ? data.notifications
+        : [];
+
+      setNotifications(items);
+      setUnreadCount(
+        typeof data.unreadCount === "number"
+          ? data.unreadCount
+          : items.filter((item: Notification) => !item.isRead).length
+      );
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : "Unable to load notifications."
+      );
+    } finally {
+      setNotificationLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBookings();
+    loadNotifications();
+
+    const interval = window.setInterval(() => {
+      loadNotifications();
+      loadBookings();
+    }, 30000);
+
+    return () => window.clearInterval(interval);
+  }, [loadBookings, loadNotifications]);
+
+  const markNotificationRead = async (notificationId: string) => {
+    if (!API_URL) return;
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/notifications/${encodeURIComponent(notificationId)}/read`,
+        {
+          method: "PATCH",
+          credentials: "include",
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to update notification.");
+      }
+
+      setNotifications((current) =>
+        current.map((item) =>
+          item.id === notificationId ? { ...item, isRead: true } : item
+        )
+      );
+
+      setUnreadCount((count) => Math.max(0, count - 1));
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : "Unable to update notification."
+      );
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    if (!API_URL || unreadCount === 0) return;
+
+    try {
+      setMarkingNotifications(true);
+      setNotificationError("");
+
+      const response = await fetch(
+        `${API_URL}/api/notifications/read-all`,
+        {
+          method: "PATCH",
+          credentials: "include",
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to mark notifications as read.");
+      }
+
+      setNotifications((current) =>
+        current.map((item) => ({ ...item, isRead: true }))
+      );
+      setUnreadCount(0);
+    } catch (err) {
+      setNotificationError(
+        err instanceof Error ? err.message : "Unable to update notifications."
+      );
+    } finally {
+      setMarkingNotifications(false);
+    }
+  };
+
+  const updateBooking = async (
+    bookingId: string,
+    action: "accept" | "reject" | "start" | "complete"
+  ) => {
+    if (!API_URL) {
+      setError("NEXT_PUBLIC_API_URL is missing.");
+      return;
+    }
+
+    try {
+      setUpdatingId(bookingId);
+      setError("");
+      setSuccess("");
+
+      const response = await fetch(
+        `${API_URL}/api/provider/bookings/${encodeURIComponent(bookingId)}`,
+        {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (response.status === 401) {
+        window.location.href = "/provider/login";
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to update booking.");
+      }
+
+      setSuccess(data.message || "Booking updated successfully.");
+
+      await Promise.all([loadBookings(), loadNotifications()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setUpdatingId("");
+    }
+  };
+
+  const logout = async () => {
+    try {
+      if (API_URL) {
+        await fetch(`${API_URL}/api/auth/logout`, {
+          method: "POST",
+          credentials: "include",
+        });
+      }
+    } finally {
+      window.location.href = "/provider/login";
+    }
+  };
+
+  const activeBookings = bookings.filter(
+    (booking) => booking.status !== "cancelled"
+  );
+
+  const pendingCount = bookings.filter(
+    (booking) => booking.status === "pending"
   ).length;
 
-  const accepted = bookings.filter(
-    (booking) => booking.status === "Accepted"
+  const progressCount = bookings.filter(
+    (booking) => booking.status === "in_progress"
   ).length;
+
+  const completedCount = bookings.filter(
+    (booking) => booking.status === "completed"
+  ).length;
+
+  const cancelledCount = bookings.filter(
+    (booking) => booking.status === "cancelled"
+  ).length;
+
+  const statusLabel = (status: Booking["status"]) => {
+    const labels: Record<Booking["status"], string> = {
+      pending: "Pending",
+      accepted: "Accepted",
+      in_progress: "In Progress",
+      completed: "Completed",
+      cancelled: "Cancelled",
+    };
+
+    return labels[status] || status;
+  };
+
+  const formatNotificationDate = (date: string) => {
+    const parsed = new Date(date);
+
+    if (Number.isNaN(parsed.getTime())) return "";
+
+    return parsed.toLocaleString("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  };
+
+  const handleNotificationClick = async (notification: Notification) => {
+    if (!notification.isRead) {
+      await markNotificationRead(notification.id);
+    }
+
+    setNotificationsOpen(false);
+
+    if (notification.bookingId) {
+      document.getElementById("booking-requests")?.scrollIntoView({
+        behavior: "smooth",
+      });
+    }
+  };
+
+  const closeMobile = () => setMobileOpen(false);
 
   return (
-    <main className="provider-dashboard">
-      <aside className={`provider-sidebar ${menuOpen ? "open" : ""}`}>
+    <div className="provider-dashboard">
+      {mobileOpen && (
+        <button
+          className="dashboard-mobile-overlay"
+          onClick={closeMobile}
+          aria-label="Close navigation"
+        />
+      )}
+
+      <aside
+        className={`provider-sidebar ${
+          mobileOpen ? "provider-sidebar-open" : ""
+        }`}
+      >
+        <button
+          className="dashboard-mobile-close"
+          onClick={closeMobile}
+          aria-label="Close menu"
+        >
+          <X size={20} />
+        </button>
+
         <div className="dashboard-brand">
-          <span className="dashboard-brand-icon">D</span>
+          <div className="dashboard-brand-icon">D</div>
           <span>DoorHelp</span>
-          <button
-            className="dashboard-close-menu"
-            onClick={() => setMenuOpen(false)}
-            aria-label="Close menu"
-          >
-            <X size={20} />
-          </button>
         </div>
 
         <div className="dashboard-profile">
-          <div className="dashboard-avatar">SP</div>
-          <div>
-            <h3>Service Provider</h3>
-            <p>Provider Account</p>
+          <div className="dashboard-avatar">
+            <User size={22} />
+          </div>
+
+          <div className="provider-profile-text">
+            <strong>{provider?.name || "Service Provider"}</strong>
+            <span>{provider?.category || "Provider"}</span>
           </div>
         </div>
 
         <p className="dashboard-nav-title">MENU</p>
 
         <nav className="dashboard-nav">
-          <a href="#overview" className="active">
-            <LayoutDashboard size={19} /> Dashboard
+          <Link
+            href="/provider/dashboard"
+            className="active"
+            onClick={closeMobile}
+          >
+            <LayoutDashboard size={18} />
+            Dashboard
+          </Link>
+
+          <a href="#booking-requests" onClick={closeMobile}>
+            <BriefcaseBusiness size={18} />
+            My Bookings
           </a>
-          <a href="#bookings">
-            <CalendarDays size={19} /> Bookings
+
+          <a href="#completed-bookings" onClick={closeMobile}>
+            <CheckCircle2 size={18} />
+            Completed Jobs
           </a>
-          <a href="#services">
-            <BriefcaseBusiness size={19} /> My Services
-          </a>
-          <a href="#earnings">
-            <Wallet size={19} /> Earnings
-          </a>
-          <a href="#reviews">
-            <Star size={19} /> Reviews
-          </a>
-          <a href="#settings">
-            <Settings size={19} /> Settings
+
+          <a href="#cancelled-bookings" onClick={closeMobile}>
+            <Ban size={18} />
+            Cancelled Bookings
           </a>
         </nav>
 
         <div className="dashboard-sidebar-bottom">
-          <Link href="/">← Back to Website</Link>
+          <button onClick={logout}>
+            <LogOut size={18} />
+            Logout
+          </button>
         </div>
       </aside>
 
-      {menuOpen && (
-        <button
-          className="dashboard-overlay"
-          onClick={() => setMenuOpen(false)}
-          aria-label="Close navigation"
-        />
-      )}
-
-      <section className="provider-dashboard-main">
+      <main className="provider-dashboard-main">
         <header className="dashboard-topbar">
           <button
-            className="dashboard-menu-button"
-            onClick={() => setMenuOpen(true)}
+            className="dashboard-mobile-toggle"
+            onClick={() => setMobileOpen(true)}
             aria-label="Open menu"
           >
-            <Menu size={23} />
+            <Menu size={22} />
           </button>
 
-          <div>
-            <h2>Provider Dashboard</h2>
-            <p>Manage your services and booking requests.</p>
+          <span>Provider Dashboard</span>
+
+          <div className="provider-topbar-actions">
+            <div className="provider-notification-wrapper">
+              <button
+                className="provider-notification-button"
+                onClick={() => {
+                  setNotificationsOpen((open) => !open);
+                  if (!notificationsOpen) {
+                    setNotificationLoading(true);
+                    loadNotifications();
+                  }
+                }}
+                aria-label="Open notifications"
+                aria-expanded={notificationsOpen}
+              >
+                {unreadCount > 0 ? (
+                  <BellRing size={20} />
+                ) : (
+                  <Bell size={20} />
+                )}
+
+                {unreadCount > 0 && (
+                  <span className="provider-notification-count">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notificationsOpen && (
+                <div className="provider-notification-panel">
+                  <div className="provider-notification-heading">
+                    <div>
+                      <h3>Notifications</h3>
+                      <span>{unreadCount} unread</span>
+                    </div>
+
+                    <button
+                      onClick={() => setNotificationsOpen(false)}
+                      aria-label="Close notifications"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+
+                  {unreadCount > 0 && (
+                    <button
+                      className="provider-mark-all-read"
+                      onClick={markAllNotificationsRead}
+                      disabled={markingNotifications}
+                    >
+                      <CheckCheck size={15} />
+                      {markingNotifications
+                        ? "Updating..."
+                        : "Mark all as read"}
+                    </button>
+                  )}
+
+                  {notificationError && (
+                    <p className="provider-notification-error">
+                      {notificationError}
+                    </p>
+                  )}
+
+                  {notificationLoading ? (
+                    <div className="provider-notification-empty">
+                      Loading notifications...
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <div className="provider-notification-empty">
+                      <Bell size={25} />
+                      <p>No notifications yet.</p>
+                    </div>
+                  ) : (
+                    <div className="provider-notification-list">
+                      {notifications.map((notification) => (
+                        <button
+                          key={notification.id}
+                          className={`provider-notification-item ${
+                            notification.isRead ? "is-read" : "is-unread"
+                          }`}
+                          onClick={() =>
+                            handleNotificationClick(notification)
+                          }
+                        >
+                          <span className="provider-notification-dot" />
+
+                          <span className="provider-notification-text">
+                            <strong>{notification.title}</strong>
+                            <span>{notification.message}</span>
+                            <small>
+                              {formatNotificationDate(
+                                notification.createdAt
+                              )}
+                            </small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              className="provider-refresh-button"
+              onClick={() => {
+                loadBookings();
+                loadNotifications();
+              }}
+              disabled={loading}
+            >
+              <RefreshCw size={16} />
+              Refresh
+            </button>
           </div>
-
-          <button
-            className="dashboard-notification"
-            aria-label="Notifications"
-          >
-            <Bell size={20} />
-            <span />
-          </button>
         </header>
 
-        <div className="dashboard-content" id="overview">
-          <div className="dashboard-welcome">
+        <div className="dashboard-content">
+          <section className="dashboard-welcome">
             <div>
-              <p className="dashboard-date">SUNDAY, 20 DECEMBER 2026</p>
-              <h1>Welcome back, Provider!</h1>
-              <p>Here's what's happening with your business today.</p>
+              <h1>Welcome, {provider?.name || "Service Provider"}!</h1>
+              <p>Manage your service requests and work status.</p>
+
+              {provider && (
+                <p className="provider-location-info">
+                  {provider.category} · {provider.area}, {provider.city}
+                </p>
+              )}
+            </div>
+          </section>
+
+          {error && (
+            <div className="provider-alert provider-alert-error">
+              {error}
+            </div>
+          )}
+
+          {success && (
+            <div className="provider-alert provider-alert-success">
+              {success}
+            </div>
+          )}
+
+          <section className="dashboard-stats">
+            <div className="dashboard-stat-card">
+              <div className="dashboard-stat-icon">
+                <BriefcaseBusiness size={21} />
+              </div>
+              <div>
+                <span>Active Bookings</span>
+                <strong>{activeBookings.length}</strong>
+              </div>
             </div>
 
-            <span className="dashboard-demo-badge">
-              Demo Dashboard
-            </span>
-          </div>
-
-          <div className="dashboard-stats">
             <div className="dashboard-stat-card">
-              <span className="dashboard-stat-icon blue">
-                <CalendarDays size={21} />
-              </span>
-              <p>Total Bookings</p>
-              <h2>{bookings.length}</h2>
-              <small>Demo booking records</small>
-            </div>
-
-            <div className="dashboard-stat-card">
-              <span className="dashboard-stat-icon orange">
+              <div className="dashboard-stat-icon">
                 <Clock size={21} />
-              </span>
-              <p>Pending Requests</p>
-              <h2>{pending}</h2>
-              <small>Waiting for your response</small>
+              </div>
+              <div>
+                <span>Pending</span>
+                <strong>{pendingCount}</strong>
+              </div>
             </div>
 
             <div className="dashboard-stat-card">
-              <span className="dashboard-stat-icon green">
+              <div className="dashboard-stat-icon">
+                <Play size={21} />
+              </div>
+              <div>
+                <span>In Progress</span>
+                <strong>{progressCount}</strong>
+              </div>
+            </div>
+
+            <div className="dashboard-stat-card">
+              <div className="dashboard-stat-icon">
                 <CheckCircle2 size={21} />
-              </span>
-              <p>Accepted Bookings</p>
-              <h2>{accepted}</h2>
-              <small>Accepted demo requests</small>
+              </div>
+              <div>
+                <span>Completed</span>
+                <strong>{completedCount}</strong>
+              </div>
             </div>
 
             <div className="dashboard-stat-card">
-              <span className="dashboard-stat-icon purple">
-                <Wallet size={21} />
-              </span>
-              <p>Demo Earnings</p>
-              <h2>₹1,100</h2>
-              <small>Sample amount only</small>
+              <div className="dashboard-stat-icon">
+                <Ban size={21} />
+              </div>
+              <div>
+                <span>Cancelled</span>
+                <strong>{cancelledCount}</strong>
+              </div>
             </div>
-          </div>
+          </section>
 
-          <section className="dashboard-bookings" id="bookings">
+          <section className="dashboard-section" id="booking-requests">
             <div className="dashboard-section-heading">
               <div>
-                <h2>Recent Booking Requests</h2>
-                <p>Review and respond to customer requests.</p>
+                <h2>Booking Requests</h2>
+                <p>Manage your customer bookings here.</p>
               </div>
-              <span className="dashboard-count">
-                {pending} Pending
-              </span>
             </div>
 
-            <div className="dashboard-table-wrap">
-              <table className="dashboard-table">
-                <thead>
-                  <tr>
-                    <th>Customer</th>
-                    <th>Service</th>
-                    <th>Location</th>
-                    <th>Date & Time</th>
-                    <th>Price</th>
-                    <th>Status</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {bookings.map((booking) => (
-                    <tr key={booking.id}>
-                      <td>
-                        <strong>{booking.customer}</strong>
-                      </td>
-                      <td>{booking.service}</td>
-                      <td>
-                        <span className="dashboard-location">
-                          <MapPin size={14} />
-                          {booking.location}
+            {loading ? (
+              <div className="provider-empty-state">
+                Loading bookings...
+              </div>
+            ) : bookings.length === 0 ? (
+              <div className="provider-empty-state">
+                <BriefcaseBusiness size={35} />
+                <h3>No bookings yet</h3>
+                <p>New matching service requests will appear here.</p>
+              </div>
+            ) : (
+              <div className="provider-booking-list">
+                {bookings.map((booking) => (
+                  <article
+                    className={`provider-booking-card ${
+                      booking.status === "cancelled"
+                        ? "provider-booking-cancelled"
+                        : ""
+                    }`}
+                    key={booking.id}
+                  >
+                    <div className="provider-booking-header">
+                      <div>
+                        <span className="provider-booking-label">
+                          {booking.service.replaceAll("-", " ")}
                         </span>
-                      </td>
-                      <td>
+                        <h3>{booking.customerName}</h3>
+                      </div>
+
+                      <span
+                        className={`provider-booking-status status-${booking.status}`}
+                      >
+                        {statusLabel(booking.status)}
+                      </span>
+                    </div>
+
+                    <div className="provider-booking-details">
+                      <p>
+                        <CalendarDays size={16} />
                         {booking.date}
-                        <br />
-                        <small>{booking.time}</small>
-                      </td>
-                      <td>
-                        <strong>{booking.price}</strong>
-                      </td>
-                      <td>
-                        <span
-                          className={`dashboard-status ${booking.status.toLowerCase()}`}
-                        >
-                          {booking.status}
-                        </span>
-                      </td>
-                      <td>
-                        {booking.status === "Pending" ? (
-                          <div className="dashboard-actions">
-                            <button
-                              className="dashboard-accept"
-                              onClick={() =>
-                                updateBooking(booking.id, "Accepted")
+                      </p>
+
+                      <p>
+                        <Clock size={16} />
+                        {booking.time}
+                      </p>
+
+                      <p>
+                        <MapPin size={16} />
+                        {booking.address}
+                      </p>
+
+                      {booking.customerPhone && (
+                        <p>
+                          <Phone size={16} />
+                          {booking.customerPhone}
+                        </p>
+                      )}
+
+                      {booking.notes && (
+                        <p>
+                          <BriefcaseBusiness size={16} />
+                          {booking.notes}
+                        </p>
+                      )}
+
+                      {booking.status === "cancelled" &&
+                        booking.cancelledAt && (
+                          <p className="provider-cancelled-date">
+                            <Ban size={16} />
+                            Cancelled on:{" "}
+                            {new Date(booking.cancelledAt).toLocaleString(
+                              "en-IN",
+                              {
+                                dateStyle: "medium",
+                                timeStyle: "short",
                               }
-                            >
-                              Accept
-                            </button>
-                            <button
-                              className="dashboard-reject"
-                              onClick={() =>
-                                updateBooking(booking.id, "Rejected")
-                              }
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="dashboard-action-done">
-                            {booking.status}
-                          </span>
+                            )}
+                          </p>
                         )}
-                      </td>
-                    </tr>
+                    </div>
+
+                    <div className="provider-booking-actions">
+                      {booking.status === "pending" && (
+                        <>
+                          <button
+                            className="provider-accept-button"
+                            disabled={updatingId === booking.id}
+                            onClick={() =>
+                              updateBooking(booking.id, "accept")
+                            }
+                          >
+                            <CheckCircle2 size={16} />
+                            {updatingId === booking.id
+                              ? "Updating..."
+                              : "Accept Booking"}
+                          </button>
+
+                          <button
+                            className="provider-reject-button"
+                            disabled={updatingId === booking.id}
+                            onClick={() =>
+                              updateBooking(booking.id, "reject")
+                            }
+                          >
+                            <XCircle size={16} />
+                            Reject
+                          </button>
+                        </>
+                      )}
+
+                      {booking.status === "accepted" && (
+                        <button
+                          className="provider-accept-button"
+                          disabled={updatingId === booking.id}
+                          onClick={() =>
+                            updateBooking(booking.id, "start")
+                          }
+                        >
+                          <Play size={16} />
+                          {updatingId === booking.id
+                            ? "Updating..."
+                            : "Start Service"}
+                        </button>
+                      )}
+
+                      {booking.status === "in_progress" && (
+                        <button
+                          className="provider-accept-button"
+                          disabled={updatingId === booking.id}
+                          onClick={() =>
+                            updateBooking(booking.id, "complete")
+                          }
+                        >
+                          <CheckCheck size={16} />
+                          {updatingId === booking.id
+                            ? "Updating..."
+                            : "Complete Service"}
+                        </button>
+                      )}
+
+                      {booking.status === "completed" && (
+                        <span className="provider-completed-label">
+                          <CheckCircle2 size={17} />
+                          Work Completed
+                        </span>
+                      )}
+
+                      {booking.status === "cancelled" && (
+                        <span className="provider-cancelled-label">
+                          <Ban size={17} />
+                          Cancelled by Customer
+                        </span>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="dashboard-section" id="completed-bookings">
+            <div className="dashboard-section-heading">
+              <div>
+                <h2>Completed Jobs</h2>
+                <p>{completedCount} jobs completed.</p>
+              </div>
+            </div>
+
+            {completedCount === 0 ? (
+              <div className="provider-empty-state">
+                No completed jobs yet.
+              </div>
+            ) : (
+              <div className="provider-booking-list">
+                {bookings
+                  .filter((booking) => booking.status === "completed")
+                  .map((booking) => (
+                    <article
+                      className="provider-booking-card"
+                      key={booking.id}
+                    >
+                      <h3>{booking.customerName}</h3>
+                      <p>{booking.service.replaceAll("-", " ")}</p>
+                      <p>
+                        {booking.date} · {booking.time}
+                      </p>
+
+                      <span className="provider-completed-label">
+                        <CheckCircle2 size={17} />
+                        Completed
+                      </span>
+                    </article>
                   ))}
-                </tbody>
-              </table>
-            </div>
+              </div>
+            )}
           </section>
 
-          <div className="dashboard-bottom-grid">
-            <section className="dashboard-info-card" id="services">
-              <div className="dashboard-section-heading">
-                <h2>My Service</h2>
-                <BriefcaseBusiness size={20} />
+          <section className="dashboard-section" id="cancelled-bookings">
+            <div className="dashboard-section-heading">
+              <div>
+                <h2>Cancelled Bookings</h2>
+                <p>{cancelledCount} bookings cancelled.</p>
               </div>
-              <h3>Electrician</h3>
-              <p>Primary service category</p>
-              <span className="dashboard-status accepted">
-                Demo Profile
-              </span>
-            </section>
+            </div>
 
-            <section className="dashboard-info-card" id="reviews">
-              <div className="dashboard-section-heading">
-                <h2>Customer Reviews</h2>
-                <Star size={20} />
+            {cancelledCount === 0 ? (
+              <div className="provider-empty-state">
+                No cancelled bookings.
               </div>
-              <h3>New provider</h3>
-              <p>Customer ratings will appear here after completed bookings.</p>
-            </section>
+            ) : (
+              <div className="provider-booking-list">
+                {bookings
+                  .filter((booking) => booking.status === "cancelled")
+                  .map((booking) => (
+                    <article
+                      className="provider-booking-card provider-booking-cancelled"
+                      key={booking.id}
+                    >
+                      <h3>{booking.customerName}</h3>
+                      <p>{booking.service.replaceAll("-", " ")}</p>
+                      <p>
+                        {booking.date} · {booking.time}
+                      </p>
+                      <p>
+                        <MapPin size={16} />
+                        {booking.address}
+                      </p>
+
+                      {booking.cancelledAt && (
+                        <p className="provider-cancelled-date">
+                          Cancelled on:{" "}
+                          {new Date(booking.cancelledAt).toLocaleString(
+                            "en-IN"
+                          )}
+                        </p>
+                      )}
+
+                      <span className="provider-cancelled-label">
+                        <Ban size={17} />
+                        Cancelled
+                      </span>
+                    </article>
+                  ))}
+              </div>
+            )}
+          </section>
+
+          <div className="dashboard-footer">
+            DoorHelp Provider Dashboard
           </div>
-
-          <section className="dashboard-earnings-card" id="earnings">
-            <div>
-              <h2>Earnings Overview</h2>
-              <p>Your earnings summary will appear here.</p>
-              <small>Sample dashboard data — no real payments recorded.</small>
-            </div>
-            <Wallet size={35} />
-          </section>
-
-          <footer className="dashboard-footer" id="settings">
-            © 2026 DoorHelp. Help at Your Doorstep.
-          </footer>
         </div>
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
