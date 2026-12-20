@@ -1,0 +1,10 @@
+**/node_modules/
+**/.next/
+**/out/
+**/build/
+**/.env*
+**/*.tsbuildinfo
+backend/data/*.json
+.DS_Store
+*.pem
+npm-debug.log*
