@@ -1,5 +1,7 @@
 "use client";
 
+import "../app/workzium.css";
+
 import Link from "next/link";
 import { useState } from "react";
 import {
